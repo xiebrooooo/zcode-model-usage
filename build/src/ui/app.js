@@ -1,0 +1,42 @@
+import { App } from "@modelcontextprotocol/ext-apps";
+import { createPanel } from "./render.js";
+
+const app = new App({ name: "zcode-model-usage", version: "0.1.0" }, {});
+
+function themeOf(context) {
+  return context?.theme === "light" ? "light" : "dark";
+}
+
+async function fetchUsage(range) {
+  const result = await app.callServerTool({ name: "get_usage", arguments: { range } });
+  if (result?.isError) {
+    const text = (result.content || [])
+      .map((item) => item?.text)
+      .filter(Boolean)
+      .join("\n");
+    throw new Error(text || "服务端返回错误");
+  }
+  const data = result?.structuredContent ?? result?.result?.structuredContent;
+  if (!data || !Array.isArray(data.models)) throw new Error("服务端没有返回用量数据");
+  return data;
+}
+
+const panel = createPanel({ fetchData: fetchUsage });
+
+app.ontoolresult = (params) => {
+  const data = params?.structuredContent ?? params?.result?.structuredContent;
+  if (data?.models) panel.apply(data);
+};
+app.onhostcontextchanged = () => panel.setTheme(themeOf(app.getHostContext()));
+
+async function boot() {
+  try {
+    await app.connect();
+    panel.setTheme(themeOf(app.getHostContext()));
+    panel.start();
+  } catch (error) {
+    panel.fail(error);
+  }
+}
+
+boot();

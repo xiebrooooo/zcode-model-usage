@@ -1,0 +1,19 @@
+{
+  "name": "dev-zcode-model-usage",
+  "plugins": [
+    {
+      "name": "zcode-model-usage",
+      "source": "./zcode-model-usage",
+      "version": "0.2.1",
+      "description": "按模型查看缓存命中率、速度、平均速度与 token 用量，并在输入框状态栏显示实时速度",
+      "displayName": "模型用量",
+      "displayName_i18n": {
+        "zh-CN": "模型用量"
+      },
+      "description_i18n": {
+        "zh-CN": "按模型查看缓存命中率、速度、平均速度与 token 用量，并在输入框状态栏显示实时速度"
+      },
+      "category": "utilities"
+    }
+  ]
+}

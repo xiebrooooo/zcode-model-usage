@@ -1,0 +1,13 @@
+# This repo ships build sources and prebuilt plugin artifacts; override any
+# global ignore rules for build/ and dist/.
+!build/
+!build/**
+!**/dist/
+!**/dist/**
+
+build/node_modules/
+build/preview/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db

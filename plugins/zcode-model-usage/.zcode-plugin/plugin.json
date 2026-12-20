@@ -1,0 +1,86 @@
+{
+  "name": "zcode-model-usage",
+  "version": "0.2.1",
+  "description": "按模型查看缓存命中率、速度、平均速度与 token 用量，并在输入框状态栏显示实时速度",
+  "extension": {
+    "engines": {
+      "zcode": "^1.4.0"
+    },
+    "main": "dist/extension.mjs",
+    "activationEvents": [
+      "onAvailable"
+    ],
+    "contributes": {
+      "commands": [
+        {
+          "id": "model-usage-status",
+          "title": {
+            "zh-CN": "模型速度",
+            "en-US": "Model speed"
+          }
+        }
+      ]
+    }
+  },
+  "mcpServers": {
+    "usage": {
+      "type": "stdio",
+      "command": "__ZCODE_EXE__",
+      "args": [
+        "__ZCODE_CJS__",
+        "__zcode-plugin-host",
+        "${ZCODE_PLUGIN_ROOT}/dist/server.mjs"
+      ],
+      "cwd": "${ZCODE_PROJECT_DIR}",
+      "env": {
+        "ELECTRON_RUN_AS_NODE": "1",
+        "ZCODE_WORKSPACE_ROOT": "${ZCODE_PROJECT_DIR}"
+      }
+    }
+  },
+  "ui": {
+    "surfaces": [
+      {
+        "id": "model-usage",
+        "title": {
+          "zh-CN": "模型用量",
+          "en-US": "Model Usage"
+        },
+        "icon": "chart-bar",
+        "server": "usage",
+        "resourceUri": "ui://zcode-model-usage/panel.html",
+        "availability": "session"
+      }
+    ]
+  },
+  "slots": {
+    "nav.primary": [
+      {
+        "id": "model-usage-nav",
+        "title": {
+          "zh-CN": "模型用量",
+          "en-US": "Model Usage"
+        },
+        "icon": "chart-bar",
+        "order": 10,
+        "target": {
+          "surface": "model-usage"
+        }
+      }
+    ],
+    "composer.status": [
+      {
+        "id": "model-usage-speed",
+        "title": {
+          "zh-CN": "模型速度",
+          "en-US": "Model speed"
+        },
+        "icon": "gauge",
+        "order": 5,
+        "target": {
+          "command": "model-usage-status"
+        }
+      }
+    ]
+  }
+}

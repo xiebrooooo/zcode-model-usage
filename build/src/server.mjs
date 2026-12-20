@@ -1,0 +1,85 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { queryUsage, RANGES } from "./db.mjs";
+
+const SERVER_NAME = "zcode-model-usage";
+const VERSION = "0.1.0";
+const SURFACE_ID = "model-usage";
+const PANEL_URI = `ui://${SERVER_NAME}/panel.html`;
+const HTML_MIME = "text/html;profile=mcp-app";
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+async function readPanelHtml() {
+  return readFile(join(HERE, "ui", "panel.html"), "utf8");
+}
+
+export async function main() {
+  const server = new McpServer({ name: SERVER_NAME, version: VERSION });
+
+  server.registerTool(
+    "get_usage",
+    {
+      description:
+        "Read per-model token usage, cache hit rate, average speed and latest speed from the local ZCode database.",
+      inputSchema: { range: z.enum(RANGES).optional() },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ["app"] } }
+    },
+    async ({ range }) => {
+      const data = queryUsage(range ?? "7d");
+      return {
+        content: [
+          { type: "text", text: `已读取 ${data.models.length} 个模型在「${data.label}」的用量。` }
+        ],
+        structuredContent: data
+      };
+    }
+  );
+
+  server.registerTool(
+    "open_usage",
+    {
+      description: "Open the per-model usage panel (cache hit rate, speed, tokens).",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+      _meta: {
+        ui: { resourceUri: PANEL_URI, surface: SURFACE_ID, visibility: ["model", "app"] },
+        "openai/ui": { preferredModelDisplayMode: "fullscreen" }
+      }
+    },
+    async () => {
+      const data = queryUsage("7d");
+      return {
+        content: [{ type: "text", text: "模型用量面板已打开。" }],
+        structuredContent: data
+      };
+    }
+  );
+
+  server.registerResource(
+    "panel",
+    PANEL_URI,
+    { mimeType: HTML_MIME, _meta: {} },
+    async () => ({
+      contents: [{ uri: PANEL_URI, mimeType: HTML_MIME, text: await readPanelHtml() }]
+    })
+  );
+
+  await server.connect(new StdioServerTransport());
+}
+
+const invokedDirectly =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (invokedDirectly) {
+  if (process.argv.includes("--selftest")) {
+    const data = queryUsage(process.argv[process.argv.indexOf("--selftest") + 1] || "7d");
+    console.log(JSON.stringify(data, null, 2));
+  } else {
+    await main();
+  }
+}

@@ -1,0 +1,169 @@
+import { DatabaseSync } from "node:sqlite";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+
+const DEFAULT_DB = join(homedir(), ".zcode", "cli", "db", "db.sqlite");
+const PROVIDER_CONFIG = join(homedir(), ".zcode", "v2", "provider_config.json");
+const DAY = 86400000;
+
+export const RANGES = ["today", "7d", "30d", "all"];
+
+export function resolveRange(range, now = Date.now()) {
+  switch (range) {
+    case "today": {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      return { since: d.getTime(), until: now, label: "今日" };
+    }
+    case "30d":
+      return { since: now - 30 * DAY, until: now, label: "近 30 天" };
+    case "all":
+      return { since: 0, until: now, label: "全部" };
+    default:
+      return { since: now - 7 * DAY, until: now, label: "近 7 天" };
+  }
+}
+
+function readProviderNames() {
+  const names = new Map();
+  try {
+    const cfg = JSON.parse(readFileSync(PROVIDER_CONFIG, "utf8"));
+    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+    for (const rule of rules) {
+      if (rule?.providerId) names.set(rule.providerId, rule.providerName || rule.providerId);
+    }
+  } catch {
+    // provider_config.json 不存在或结构变化时退回短 id
+  }
+  return names;
+}
+
+function ratio(a, b) {
+  return b > 0 ? a / b : 0;
+}
+
+export function queryUsage(range = "7d") {
+  const r = resolveRange(range);
+  const dbPath = process.env.ZCODE_USAGE_DB || DEFAULT_DB;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+  } catch (error) {
+    throw new Error(`无法打开用量数据库 ${dbPath}：${error.message}`);
+  }
+
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+
+    const perModel = db
+      .prepare(
+        `SELECT provider_id AS providerId,
+                model_id AS modelId,
+                COUNT(*) AS requests,
+                COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS errors,
+                COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                COALESCE(SUM(output_tokens), 0) AS outputTokens,
+                COALESCE(SUM(reasoning_tokens), 0) AS reasoningTokens,
+                COALESCE(SUM(cache_read_input_tokens), 0) AS cacheReadTokens,
+                COALESCE(SUM(cache_creation_input_tokens), 0) AS cacheWriteTokens,
+                COALESCE(SUM(computed_total_tokens), 0) AS totalTokens,
+                AVG(time_to_first_token_ms) AS avgTtft,
+                MAX(started_at) AS lastAt,
+                COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
+                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
+                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+         FROM model_usage
+         WHERE started_at >= ? AND started_at <= ?
+         GROUP BY provider_id, model_id
+         ORDER BY totalTokens DESC`
+      )
+      .all(r.since, r.until);
+
+    const lastRows = db
+      .prepare(
+        `SELECT providerId, modelId, outputTokens, durationMs, ttft, startedAt
+         FROM (
+           SELECT provider_id AS providerId, model_id AS modelId,
+                  output_tokens AS outputTokens, duration_ms AS durationMs,
+                  time_to_first_token_ms AS ttft, started_at AS startedAt,
+                  ROW_NUMBER() OVER (PARTITION BY provider_id, model_id
+                                     ORDER BY started_at DESC) AS rn
+           FROM model_usage
+           WHERE started_at >= ? AND started_at <= ?
+         )
+         WHERE rn = 1`
+      )
+      .all(r.since, r.until);
+
+    const totals = db
+      .prepare(
+        `SELECT COUNT(*) AS requests,
+                COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS errors,
+                COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                COALESCE(SUM(output_tokens), 0) AS outputTokens,
+                COALESCE(SUM(cache_read_input_tokens), 0) AS cacheReadTokens,
+                COALESCE(SUM(cache_creation_input_tokens), 0) AS cacheWriteTokens,
+                COALESCE(SUM(computed_total_tokens), 0) AS totalTokens,
+                AVG(time_to_first_token_ms) AS avgTtft,
+                COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
+                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
+                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+         FROM model_usage
+         WHERE started_at >= ? AND started_at <= ?`
+      )
+      .get(r.since, r.until);
+
+    const names = readProviderNames();
+    const lastByModel = new Map(lastRows.map((row) => [`${row.providerId}\u0000${row.modelId}`, row]));
+
+    const models = perModel.map((row) => {
+      const hitBase = row.inputTokens > 0 ? row.inputTokens : row.cacheWriteTokens + row.cacheReadTokens;
+      const last = lastByModel.get(`${row.providerId}\u0000${row.modelId}`);
+      const lastGenMs = last && last.durationMs > last.ttft ? last.durationMs - last.ttft : 0;
+      return {
+        providerId: row.providerId,
+        providerName: names.get(row.providerId) || row.providerId.slice(0, 8),
+        modelId: row.modelId,
+        requests: row.requests,
+        errors: row.errors,
+        errorRate: ratio(row.errors, row.requests),
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        reasoningTokens: row.reasoningTokens,
+        cacheReadTokens: row.cacheReadTokens,
+        cacheWriteTokens: row.cacheWriteTokens,
+        totalTokens: row.totalTokens,
+        cacheHitRate: ratio(row.cacheReadTokens, hitBase),
+        avgTps: row.genDurationMs > 0 ? (row.genOutputTokens * 1000) / row.genDurationMs : null,
+        lastTps: lastGenMs > 0 ? (last.outputTokens * 1000) / lastGenMs : null,
+        avgTtft: row.avgTtft,
+        lastAt: row.lastAt,
+        share: ratio(row.totalTokens, totals.totalTokens)
+      };
+    });
+
+    const hitBase = totals.inputTokens > 0 ? totals.inputTokens : totals.cacheWriteTokens + totals.cacheReadTokens;
+    return {
+      range,
+      label: r.label,
+      since: r.since,
+      until: r.until,
+      generatedAt: Date.now(),
+      summary: {
+        totalTokens: totals.totalTokens,
+        requests: totals.requests,
+        errors: totals.errors,
+        cacheHitRate: ratio(totals.cacheReadTokens, hitBase),
+        avgTps: totals.genDurationMs > 0 ? (totals.genOutputTokens * 1000) / totals.genDurationMs : null,
+        avgTtft: totals.avgTtft,
+        models: models.length
+      },
+      models
+    };
+  } finally {
+    db.close();
+  }
+}
