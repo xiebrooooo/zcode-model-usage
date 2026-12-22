@@ -1,24 +1,21 @@
 {
   "name": "zcode-model-usage-build",
-  "version": "0.2.1",
-  "private": true,
+  "version": "0.3.0",
   "description": "Build scripts for the zcode-model-usage ZCode plugin",
   "main": "build.mjs",
   "scripts": {
     "build": "node build.mjs",
     "test": "node test-server.mjs node"
   },
-  "keywords": [
-    "zcode",
-    "zcode-plugin",
-    "usage"
-  ],
-  "type": "commonjs",
+  "keywords": [],
+  "author": "",
   "license": "UNLICENSED",
+  "type": "commonjs",
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "esbuild": "^0.28.2",
     "zod": "^4.6.7"
-  }
+  },
+  "private": true
 }

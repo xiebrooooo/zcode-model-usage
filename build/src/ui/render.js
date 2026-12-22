@@ -5,6 +5,11 @@ const RANGES = [
   { id: "all", label: "全部" }
 ];
 
+const VIEWS = [
+  { id: "overview", label: "概览" },
+  { id: "daily", label: "按天" }
+];
+
 const REFRESH_MS = 10000;
 
 function el(tag, className, text) {
@@ -58,9 +63,19 @@ function fmtClock(ts) {
   return d.toLocaleTimeString("zh-CN", { hour12: false });
 }
 
+function fmtDay(date) {
+  const [year, month, day] = String(date).split("-").map(Number);
+  if (!year || !month || !day) return String(date);
+  const dt = new Date(year, month - 1, day);
+  const week = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][dt.getDay()];
+  return `${month}月${day}日 ${week}`;
+}
+
 export function createPanel({ fetchData }) {
   const dom = {
     tabs: document.getElementById("tabs"),
+    views: document.getElementById("views"),
+    viewNote: document.getElementById("view-note"),
     updated: document.getElementById("updated"),
     refresh: document.getElementById("refresh"),
     summary: document.getElementById("summary"),
@@ -69,6 +84,7 @@ export function createPanel({ fetchData }) {
 
   const state = {
     range: "7d",
+    view: "overview",
     data: null,
     error: null,
     loading: false,
@@ -101,6 +117,33 @@ export function createPanel({ fetchData }) {
   function syncTabs() {
     for (const button of dom.tabs.querySelectorAll(".tab")) {
       button.classList.toggle("active", button.dataset.range === state.range);
+    }
+  }
+
+  function buildViews() {
+    dom.views.replaceChildren();
+    for (const view of VIEWS) {
+      const button = el("button", "tab", view.label);
+      button.type = "button";
+      button.dataset.view = view.id;
+      button.addEventListener("click", () => {
+        if (state.view === view.id) return;
+        state.view = view.id;
+        syncViews();
+        render();
+      });
+      dom.views.append(button);
+    }
+    syncViews();
+  }
+
+  function syncViews() {
+    for (const button of dom.views.querySelectorAll(".tab")) {
+      button.classList.toggle("active", button.dataset.view === state.view);
+    }
+    if (dom.viewNote) {
+      dom.viewNote.textContent =
+        state.view === "daily" ? "每天 × 每个模型的用量、缓存命中率与平均速度" : "";
     }
   }
 
@@ -196,6 +239,67 @@ export function createPanel({ fetchData }) {
     for (const model of data.models) dom.models.append(renderModel(model));
   }
 
+  function renderDay(day) {
+    const card = el("section", "day");
+
+    const head = el("div", "day-head");
+    head.append(el("div", "day-date", fmtDay(day.date)));
+    const totals = el("div", "day-totals");
+    totals.append(
+      el("span", "day-total", `${fmtTokens(day.totalTokens)} tokens`),
+      el("span", "day-total", `${fmtCount(day.requests)} 次`),
+      el("span", "day-total", `命中 ${fmtPct(day.cacheHitRate)}`),
+      el("span", "day-total", `${fmtTps(day.avgTps)} tok/s`)
+    );
+    head.append(totals);
+    card.append(head);
+
+    if (!day.models.length) {
+      card.append(el("div", "empty small", "当天没有调用记录"));
+      return card;
+    }
+
+    for (const model of day.models) {
+      const row = el("div", "day-model");
+      row.title = `${model.providerName} · ${model.modelId}`;
+
+      const top = el("div", "dm-top");
+      top.append(el("span", "dm-name", model.modelId));
+      top.append(el("span", "dm-tokens", fmtTokens(model.totalTokens)));
+      row.append(top);
+
+      const metrics = el("div", "dm-metrics");
+      metrics.append(
+        el("span", "dm-metric", `缓存命中 ${fmtPct(model.cacheHitRate)}`),
+        el("span", "dm-metric", `平均速度 ${fmtTps(model.avgTps)} tok/s`),
+        el("span", "dm-metric", `${fmtCount(model.requests)} 次`)
+      );
+      if (model.errors > 0) {
+        metrics.append(el("span", "dm-metric dm-error", `${fmtCount(model.errors)} 次错误`));
+      }
+      row.append(metrics);
+
+      const bar = el("div", "bar green");
+      const fill = el("i");
+      fill.style.width = `${Math.max(0, Math.min(1, model.cacheHitRate)) * 100}%`;
+      bar.append(fill);
+      row.append(bar);
+
+      card.append(row);
+    }
+    return card;
+  }
+
+  function renderDaily(data) {
+    dom.models.replaceChildren();
+    const days = Array.isArray(data.daily) ? data.daily : [];
+    if (!days.length) {
+      dom.models.append(el("div", "empty", "这个时间范围内还没有调用记录。"));
+      return;
+    }
+    for (const day of days) dom.models.append(renderDay(day));
+  }
+
   function renderError(message) {
     dom.summary.replaceChildren();
     dom.models.replaceChildren();
@@ -224,7 +328,8 @@ export function createPanel({ fetchData }) {
       return;
     }
     renderSummary(state.data);
-    renderModels(state.data);
+    if (state.view === "daily") renderDaily(state.data);
+    else renderModels(state.data);
     dom.updated.textContent = `更新于 ${fmtClock(state.updatedAt)}`;
   }
 
@@ -265,6 +370,7 @@ export function createPanel({ fetchData }) {
 
   function start() {
     buildTabs();
+    buildViews();
     dom.refresh.addEventListener("click", () => load());
     render();
     load();

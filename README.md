@@ -1,16 +1,18 @@
 # 模型用量（ZCode 插件）
 
-一个 ZCode 桌面端插件：按模型查看缓存命中率、速度、平均速度与 token 用量，并在输入框状态栏显示最近一次生成速度。
+一个 ZCode 桌面端插件：按模型查看缓存命中率、速度、平均速度与 token 用量，支持按天查看每天每个模型的明细，并在输入框状态栏显示最近一次生成速度。
 
-![version](https://img.shields.io/badge/version-0.2.1-blue)
+![version](https://img.shields.io/badge/version-0.3.0-blue)
 
 ## 功能
 
 - **左侧栏入口**：在「新建任务 / 自动化 / 插件市场」同一列下面增加「模型用量」，点击打开面板
 - **模型用量面板**：
   - 时间范围：今日 / 近 7 天 / 近 30 天 / 全部
+  - 视图切换：**概览** / **按天**
+    - 概览：每个模型一张卡，显示用量占比、输入/输出/缓存读明细、缓存命中率、平均速度 + 最近一次速度、平均首字耗时、错误率
+    - 按天：按本地日期分组，每天列出各模型的 token 用量、缓存命中率、平均速度与请求数，并给出当天合计
   - 汇总：总 tokens、请求数、整体缓存命中率、平均速度
-  - 每个模型一张卡：用量占比、输入/输出/缓存读明细、缓存命中率、平均速度 + 最近一次速度、平均首字耗时、错误率
   - 深/浅色跟随 ZCode 主题，10 秒自动刷新（页面隐藏时暂停）
 - **状态栏速度徽标**：输入框右下角显示最近一次已完成请求的生成速度（如 `224.2 tok/s`），每 5 秒刷新；悬停可看模型、24 小时平均速度、首字耗时与时间，点击立即刷新
 - **只读**：只读取本地 `~/.zcode/cli/db/db.sqlite` 的 `model_usage` 表，不写数据库，不联网
@@ -50,6 +52,7 @@
 - 速度 = `output_tokens × 1000 / (duration_ms − time_to_first_token_ms)`；窗口平均值为合计相除。
 - 用量 = `computed_total_tokens`（input + output）；数据库没有费用字段，所以只显示 token。
 - provider 显示名读 `~/.zcode/v2/provider_config.json`，读不到时显示短 id。
+- 「按天」视图用本地时区日期分组（`date(started_at / 1000, 'unixepoch', 'localtime')`），每行的平均速度是该模型当天合计相除。
 - 状态栏徽标取全应用最近一条已完成请求（不区分会话）。
 
 ## 重新构建
@@ -84,7 +87,7 @@ cd build && node test-server.mjs zcode-host                    # 用 ZCode 宿�
 │  ├─ build.mjs
 │  ├─ test-server.mjs
 │  └─ src/
-│     ├─ db.mjs                          # 只读聚合查询
+│     ├─ db.mjs                          # 只读聚合查询（含按天分组）
 │     ├─ server.mjs                      # MCP server
 │     ├─ extension.mjs                   # 扩展进程：速度徽标
 │     └─ ui/                             # 面板前端（原生 DOM，无框架）

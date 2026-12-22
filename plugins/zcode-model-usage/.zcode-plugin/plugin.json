@@ -1,6 +1,6 @@
 {
   "name": "zcode-model-usage",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "按模型查看缓存命中率、速度、平均速度与 token 用量，并在输入框状态栏显示实时速度",
   "extension": {
     "engines": {

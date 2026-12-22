@@ -39,6 +39,7 @@ async function run(name, command, args, env) {
         resources: resources.resources.map((r) => r.uri),
         usageIsError: usage.isError ?? false,
         usageModels: usage.structuredContent?.models?.length ?? null,
+        usageDays: usage.structuredContent?.daily?.length ?? null,
         usageRange: usage.structuredContent?.range ?? null,
         panelMime: panel.contents?.[0]?.mimeType,
         panelBytes: html.length,
