@@ -4,10 +4,10 @@ import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { queryUsage, RANGES } from "./db.mjs";
+import { queryUsage, queryStats, RANGES } from "./db.mjs";
 
 const SERVER_NAME = "zcode-model-usage";
-const VERSION = "0.1.0";
+const VERSION = "0.4.0";
 const SURFACE_ID = "model-usage";
 const PANEL_URI = `ui://${SERVER_NAME}/panel.html`;
 const HTML_MIME = "text/html;profile=mcp-app";
@@ -34,6 +34,26 @@ export async function main() {
       return {
         content: [
           { type: "text", text: `已读取 ${data.models.length} 个模型在「${data.label}」的用量。` }
+        ],
+        structuredContent: data
+      };
+    }
+  );
+
+  server.registerTool(
+    "get_stats",
+    {
+      description:
+        "Read usage statistics for charts: lifetime totals, daily token heatmap, per-model daily token trend and model shares.",
+      inputSchema: { days: z.union([z.literal(7), z.literal(30)]).optional() },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ["app"] } }
+    },
+    async ({ days }) => {
+      const data = queryStats(days ?? 7);
+      return {
+        content: [
+          { type: "text", text: `已读取用量统计（近 ${data.rangeDays} 天趋势）。` }
         ],
         structuredContent: data
       };

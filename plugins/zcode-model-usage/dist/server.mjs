@@ -36893,10 +36893,166 @@ function queryUsage(range = "7d") {
     db.close();
   }
 }
+function localDateString(timestamp) {
+  const d = new Date(timestamp);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function recentLocalDates(count, now = Date.now()) {
+  const base = new Date(now);
+  base.setHours(12, 0, 0, 0);
+  const dates = [];
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    dates.push(localDateString(d.getTime()));
+  }
+  return dates;
+}
+function dateToDayNumber(date5) {
+  const [y, m, d] = date5.split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / DAY);
+}
+function queryStats(days = 7) {
+  const rangeDays = days === 30 ? 30 : 7;
+  const dbPath = process.env.ZCODE_USAGE_DB || DEFAULT_DB;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+  } catch (error62) {
+    throw new Error(`\u65E0\u6CD5\u6253\u5F00\u7528\u91CF\u6570\u636E\u5E93 ${dbPath}\uFF1A${error62.message}`);
+  }
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+    const dailyRows = db.prepare(
+      `SELECT date(started_at / 1000, 'unixepoch', 'localtime') AS day,
+                COUNT(*) AS requests,
+                COALESCE(SUM(computed_total_tokens), 0) AS tokens
+         FROM model_usage
+         GROUP BY day
+         ORDER BY day ASC`
+    ).all();
+    const totalsRow = db.prepare(`SELECT COALESCE(SUM(computed_total_tokens), 0) AS totalTokens FROM model_usage`).get();
+    let chatRow = db.prepare(
+      `SELECT MAX(total) AS maxDuration FROM (
+           SELECT session_id, SUM(COALESCE(duration_ms, 0)) AS total
+           FROM turn_usage
+           GROUP BY session_id
+         )`
+    ).get();
+    let longestChatMs = Number(chatRow?.maxDuration) || 0;
+    if (!longestChatMs) {
+      chatRow = db.prepare(
+        `SELECT MAX(total) AS maxDuration FROM (
+             SELECT session_id, SUM(COALESCE(duration_ms, 0)) AS total
+             FROM model_usage
+             GROUP BY session_id
+           )`
+      ).get();
+      longestChatMs = Number(chatRow?.maxDuration) || 0;
+    }
+    const dailyAll = dailyRows.map((row) => ({
+      date: row.day,
+      tokens: row.tokens,
+      requests: row.requests
+    }));
+    const dailyByDate = new Map(dailyAll.map((row) => [row.date, row]));
+    let peakTokens = 0;
+    let peakDate = null;
+    for (const row of dailyAll) {
+      if (row.tokens > peakTokens) {
+        peakTokens = row.tokens;
+        peakDate = row.date;
+      }
+    }
+    const dayNumbers = [...new Set(dailyAll.filter((row) => row.requests > 0).map((row) => dateToDayNumber(row.date)))].sort((a, b) => a - b);
+    let longestStreak = 0;
+    let run = 0;
+    let previous = null;
+    for (const n of dayNumbers) {
+      run = previous !== null && n === previous + 1 ? run + 1 : 1;
+      if (run > longestStreak) longestStreak = run;
+      previous = n;
+    }
+    const todayNumber = dateToDayNumber(localDateString(Date.now()));
+    let currentStreak = 0;
+    const activeSet = new Set(dayNumbers);
+    for (let n = todayNumber; activeSet.has(n); n -= 1) currentStreak += 1;
+    const heatmapDates = recentLocalDates(365);
+    const heatmap = heatmapDates.map(
+      (date5) => dailyByDate.get(date5) || { date: date5, tokens: 0, requests: 0 }
+    );
+    const trendDates = recentLocalDates(rangeDays);
+    const firstDate = /* @__PURE__ */ new Date();
+    firstDate.setHours(0, 0, 0, 0);
+    firstDate.setDate(firstDate.getDate() - (rangeDays - 1));
+    const trendSince = firstDate.getTime();
+    const trendRows = db.prepare(
+      `SELECT date(started_at / 1000, 'unixepoch', 'localtime') AS day,
+                provider_id AS providerId,
+                model_id AS modelId,
+                COUNT(*) AS requests,
+                COALESCE(SUM(computed_total_tokens), 0) AS tokens
+         FROM model_usage
+         WHERE started_at >= ?
+         GROUP BY day, provider_id, model_id
+         ORDER BY day ASC, tokens DESC`
+    ).all(trendSince);
+    const names = readProviderNames();
+    const trendMap = /* @__PURE__ */ new Map();
+    const modelTotals = /* @__PURE__ */ new Map();
+    for (const row of trendRows) {
+      if (!trendMap.has(row.day)) trendMap.set(row.day, []);
+      trendMap.get(row.day).push({
+        providerId: row.providerId,
+        providerName: names.get(row.providerId) || row.providerId.slice(0, 8),
+        modelId: row.modelId,
+        tokens: row.tokens,
+        requests: row.requests
+      });
+      const key = `${row.providerId}\0${row.modelId}`;
+      const existing = modelTotals.get(key);
+      if (existing) existing.tokens += row.tokens;
+      else {
+        modelTotals.set(key, {
+          providerId: row.providerId,
+          providerName: names.get(row.providerId) || row.providerId.slice(0, 8),
+          modelId: row.modelId,
+          tokens: row.tokens
+        });
+      }
+    }
+    const trendTotal = [...modelTotals.values()].reduce((sum, item) => sum + item.tokens, 0);
+    const models = [...modelTotals.values()].map((item) => ({ ...item, share: ratio(item.tokens, trendTotal) })).sort((a, b) => b.tokens - a.tokens);
+    const trend = trendDates.map((date5) => ({
+      date: date5,
+      models: trendMap.get(date5) || []
+    }));
+    return {
+      generatedAt: Date.now(),
+      rangeDays,
+      totals: {
+        totalTokens: totalsRow.totalTokens,
+        peakTokens,
+        peakDate,
+        longestChatMs,
+        currentStreak,
+        longestStreak
+      },
+      heatmap,
+      trend,
+      models
+    };
+  } finally {
+    db.close();
+  }
+}
 
 // build/src/server.mjs
 var SERVER_NAME = "zcode-model-usage";
-var VERSION = "0.1.0";
+var VERSION = "0.4.0";
 var SURFACE_ID = "model-usage";
 var PANEL_URI = `ui://${SERVER_NAME}/panel.html`;
 var HTML_MIME = "text/html;profile=mcp-app";
@@ -36919,6 +37075,24 @@ async function main() {
       return {
         content: [
           { type: "text", text: `\u5DF2\u8BFB\u53D6 ${data.models.length} \u4E2A\u6A21\u578B\u5728\u300C${data.label}\u300D\u7684\u7528\u91CF\u3002` }
+        ],
+        structuredContent: data
+      };
+    }
+  );
+  server.registerTool(
+    "get_stats",
+    {
+      description: "Read usage statistics for charts: lifetime totals, daily token heatmap, per-model daily token trend and model shares.",
+      inputSchema: { days: external_exports.union([external_exports.literal(7), external_exports.literal(30)]).optional() },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ["app"] } }
+    },
+    async ({ days }) => {
+      const data = queryStats(days ?? 7);
+      return {
+        content: [
+          { type: "text", text: `\u5DF2\u8BFB\u53D6\u7528\u91CF\u7EDF\u8BA1\uFF08\u8FD1 ${data.rangeDays} \u5929\u8D8B\u52BF\uFF09\u3002` }
         ],
         structuredContent: data
       };

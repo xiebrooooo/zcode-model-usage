@@ -28,6 +28,7 @@ async function run(name, command, args, env) {
   const tools = await client.listTools();
   const resources = await client.listResources();
   const usage = await client.callTool({ name: "get_usage", arguments: { range: "today" } });
+  const stats = await client.callTool({ name: "get_stats", arguments: { days: 7 } });
   const panel = await client.readResource({ uri: "ui://zcode-model-usage/panel.html" });
 
   const html = panel.contents?.[0]?.text ?? "";
@@ -41,6 +42,9 @@ async function run(name, command, args, env) {
         usageModels: usage.structuredContent?.models?.length ?? null,
         usageDays: usage.structuredContent?.daily?.length ?? null,
         usageRange: usage.structuredContent?.range ?? null,
+        statsIsError: stats.isError ?? false,
+        statsHeatmap: stats.structuredContent?.heatmap?.length ?? null,
+        statsTrend: stats.structuredContent?.trend?.length ?? null,
         panelMime: panel.contents?.[0]?.mimeType,
         panelBytes: html.length,
         panelStartsDoctype: html.startsWith("<!doctype html>"),

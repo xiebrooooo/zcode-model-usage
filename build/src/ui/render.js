@@ -7,16 +7,40 @@ const RANGES = [
 
 const VIEWS = [
   { id: "overview", label: "概览" },
-  { id: "daily", label: "按天" }
+  { id: "daily", label: "按天" },
+  { id: "stats", label: "统计" }
+];
+
+const MODEL_COLORS = [
+  "#4c8dff",
+  "#4caf6b",
+  "#a78bfa",
+  "#ef5f5f",
+  "#e8a33a",
+  "#22c7c7",
+  "#e879f9",
+  "#f472b6"
 ];
 
 const REFRESH_MS = 10000;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const DAY_MS = 86400000;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
+}
+
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+
+function colorFor(index) {
+  return MODEL_COLORS[index % MODEL_COLORS.length];
 }
 
 function fmtTokens(value) {
@@ -71,7 +95,68 @@ function fmtDay(date) {
   return `${month}月${day}日 ${week}`;
 }
 
-export function createPanel({ fetchData }) {
+function fmtDuration(ms) {
+  const total = Number(ms) || 0;
+  if (total <= 0) return "0 分钟";
+  const totalSec = Math.floor(total / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  if (hours > 0) return `${hours} 小时 ${minutes} 分钟`;
+  if (minutes > 0) return `${minutes} 分钟`;
+  return `${totalSec} 秒`;
+}
+
+function parseDate(date) {
+  const [y, m, d] = String(date).split("-").map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+function dateKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function addDays(d, delta) {
+  const next = new Date(d);
+  next.setDate(next.getDate() + delta);
+  return next;
+}
+
+function fmtShortDate(date, compact) {
+  const [y, m, d] = String(date).split("-").map(Number);
+  if (!y || !m || !d) return String(date);
+  return compact ? `${m}/${d}` : `${m}月${d}日`;
+}
+
+function niceMax(value) {
+  if (!Number.isFinite(value) || value <= 0) return 1;
+  const power = 10 ** Math.floor(Math.log10(value));
+  const n = value / power;
+  const step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+  return step * power;
+}
+
+function smoothPath(points) {
+  if (!points.length) return "";
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
+  }
+  return d;
+}
+
+export function createPanel({ fetchData, fetchStats }) {
   const dom = {
     tabs: document.getElementById("tabs"),
     views: document.getElementById("views"),
@@ -90,7 +175,13 @@ export function createPanel({ fetchData }) {
     loading: false,
     updatedAt: null,
     reqId: 0,
-    timer: null
+    timer: null,
+    stats: null,
+    statsDays: 7,
+    statsError: null,
+    statsLoading: false,
+    statsReqId: 0,
+    heatmapMode: "daily"
   };
 
   function setTheme(theme) {
@@ -130,7 +221,8 @@ export function createPanel({ fetchData }) {
         if (state.view === view.id) return;
         state.view = view.id;
         syncViews();
-        render();
+        if (state.view === "stats") loadStats();
+        else render();
       });
       dom.views.append(button);
     }
@@ -143,8 +235,13 @@ export function createPanel({ fetchData }) {
     }
     if (dom.viewNote) {
       dom.viewNote.textContent =
-        state.view === "daily" ? "每天 × 每个模型的用量、缓存命中率与平均速度" : "";
+        state.view === "daily"
+          ? "每天 × 每个模型的用量、缓存命中率与平均速度"
+          : state.view === "stats"
+            ? "累计统计、Token 活动热力图与每日趋势"
+            : "";
     }
+    if (dom.tabs) dom.tabs.style.display = state.view === "stats" ? "none" : "";
   }
 
   function stat(key, value, suffix) {
@@ -157,6 +254,7 @@ export function createPanel({ fetchData }) {
   }
 
   function renderSummary(data) {
+    dom.summary.style.display = "";
     dom.summary.replaceChildren();
     const s = data.summary;
     dom.summary.append(
@@ -300,7 +398,357 @@ export function createPanel({ fetchData }) {
     for (const day of days) dom.models.append(renderDay(day));
   }
 
+  function heatmapValues(data, mode) {
+    const values = new Map();
+    if (mode === "daily") {
+      for (const row of data.heatmap) values.set(row.date, row.tokens);
+      return values;
+    }
+    if (mode === "weekly") {
+      const weekTotals = new Map();
+      for (const row of data.heatmap) {
+        const d = parseDate(row.date);
+        const monday = addDays(d, -((d.getDay() + 6) % 7));
+        const key = dateKey(monday);
+        weekTotals.set(key, (weekTotals.get(key) || 0) + row.tokens);
+      }
+      for (const row of data.heatmap) {
+        const d = parseDate(row.date);
+        const monday = addDays(d, -((d.getDay() + 6) % 7));
+        values.set(row.date, weekTotals.get(dateKey(monday)) || 0);
+      }
+      return values;
+    }
+    let sum = 0;
+    for (const row of data.heatmap) {
+      sum += row.tokens;
+      values.set(row.date, sum);
+    }
+    return values;
+  }
+
+  function buildHeatmap(data) {
+    const wrap = el("div", "heatmap-wrap");
+    const body = el("div", "heatmap-body");
+    const heatmap = data.heatmap;
+    if (!heatmap.length) {
+      body.append(el("div", "empty small", "暂无活动数据"));
+      wrap.append(body);
+      return wrap;
+    }
+
+    const byDate = new Map(heatmap.map((row) => [row.date, row]));
+    const values = heatmapValues(data, state.heatmapMode);
+    const maxValue = Math.max(1, ...values.values());
+    const first = parseDate(heatmap[0].date);
+    const last = parseDate(heatmap[heatmap.length - 1].date);
+    const startMonday = addDays(first, -((first.getDay() + 6) % 7));
+    const weeks = Math.floor((last - startMonday) / (7 * DAY_MS)) + 1;
+
+    const daysCol = el("div", "heatmap-days");
+    for (const [row, label] of [
+      [0, "一"],
+      [2, "三"],
+      [4, "五"]
+    ]) {
+      const s = el("span", "", label);
+      s.style.gridRow = String(row + 1);
+      daysCol.append(s);
+    }
+
+    const main = el("div", "heatmap-main");
+    const months = el("div", "heatmap-months");
+    months.style.gridTemplateColumns = `repeat(${weeks}, var(--heat-cell))`;
+    let lastMonth = -1;
+    let lastLabelCol = -10;
+    for (let col = 0; col < weeks; col += 1) {
+      const d = addDays(startMonday, col * 7);
+      const m = d.getMonth();
+      if (m !== lastMonth && col <= weeks - 4 && col - lastLabelCol >= 4) {
+        const label = el("span", "", `${m + 1}月`);
+        label.style.gridColumn = `${col + 1} / span 3`;
+        months.append(label);
+        lastMonth = m;
+        lastLabelCol = col;
+      }
+    }
+
+    const grid = el("div", "heatmap-grid");
+    grid.style.gridTemplateColumns = `repeat(${weeks}, var(--heat-cell))`;
+    for (let col = 0; col < weeks; col += 1) {
+      for (let row = 0; row < 7; row += 1) {
+        const d = addDays(startMonday, col * 7 + row);
+        const key = dateKey(d);
+        const cell = el("div", "heat-cell");
+        if (d < first || d > last) {
+          cell.classList.add("outside");
+        } else {
+          const value = values.get(key) || 0;
+          const level = value <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((value / maxValue) * 4)));
+          cell.classList.add(`l${level}`);
+          const source = byDate.get(key);
+          const suffix =
+            state.heatmapMode === "weekly"
+              ? "（本周合计）"
+              : state.heatmapMode === "cumulative"
+                ? "（累计）"
+                : "";
+          cell.title = `${key} · ${fmtTokens(value)} tokens · ${fmtCount(source?.requests || 0)} 次${suffix}`;
+        }
+        grid.append(cell);
+      }
+    }
+
+    main.append(months, grid);
+    body.append(daysCol, main);
+    wrap.append(body);
+    requestAnimationFrame(() => {
+      wrap.scrollLeft = wrap.scrollWidth;
+    });
+    return wrap;
+  }
+
+  function buildTrendSvg(data) {
+    const dates = data.trend.map((d) => d.date);
+    const width = 640;
+    const height = 230;
+    const left = 48;
+    const right = 12;
+    const top = 12;
+    const bottom = 28;
+    const plotW = width - left - right;
+    const plotH = height - top - bottom;
+    const svg = svgEl("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      class: "chart-svg",
+      role: "img",
+      "aria-label": "每日 Token 趋势图"
+    });
+
+    const series = data.models.map((model, index) => ({
+      ...model,
+      color: colorFor(index),
+      values: dates.map(() => 0)
+    }));
+    const seriesByKey = new Map(series.map((s) => [`${s.providerId}\u0000${s.modelId}`, s]));
+    for (let i = 0; i < data.trend.length; i += 1) {
+      for (const row of data.trend[i].models) {
+        const target = seriesByKey.get(`${row.providerId}\u0000${row.modelId}`);
+        if (target) target.values[i] += row.tokens;
+      }
+    }
+    const maxValue = Math.max(0, ...series.flatMap((s) => s.values));
+    if (maxValue <= 0 || dates.length === 0) {
+      svg.append(svgEl("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }));
+      svg.lastChild.textContent = "该时间段没有数据";
+      return svg;
+    }
+    const yMax = niceMax(maxValue);
+
+    for (let i = 0; i <= 4; i += 1) {
+      const y = top + plotH * (i / 4);
+      svg.append(
+        svgEl("line", { x1: left, y1: y, x2: width - right, y2: y, class: "grid-line" })
+      );
+      const label = svgEl("text", { x: left - 6, y: y + 3, "text-anchor": "end" });
+      label.textContent = fmtTokens(yMax * (1 - i / 4));
+      svg.append(label);
+    }
+
+    const labelStep = dates.length <= 7 ? 1 : Math.ceil(dates.length / 6);
+    for (let i = 0; i < dates.length; i += labelStep) {
+      const x = dates.length === 1 ? left + plotW / 2 : left + (plotW * i) / (dates.length - 1);
+      const label = svgEl("text", { x, y: height - 8, "text-anchor": "middle" });
+      label.textContent = fmtShortDate(dates[i], dates.length > 7);
+      svg.append(label);
+    }
+
+    for (const s of series) {
+      if (!s.values.some((v) => v > 0)) continue;
+      const points = s.values.map((value, i) => ({
+        x: dates.length === 1 ? left + plotW / 2 : left + (plotW * i) / (dates.length - 1),
+        y: top + plotH * (1 - value / yMax)
+      }));
+      const path = svgEl("path", {
+        d: smoothPath(points),
+        fill: "none",
+        stroke: s.color,
+        "stroke-width": 2,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round"
+      });
+      const title = svgEl("title");
+      title.textContent = s.modelId;
+      path.append(title);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  function buildDonut(data) {
+    const wrap = el("div", "donut-wrap");
+    const chart = el("div", "donut-chart");
+    const size = 132;
+    const radius = 50;
+    const strokeWidth = 16;
+    const circumference = 2 * Math.PI * radius;
+    const total = data.models.reduce((sum, m) => sum + m.tokens, 0);
+    const svg = svgEl("svg", { viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": "模型用量占比" });
+    const group = svgEl("g", { transform: `rotate(-90 ${size / 2} ${size / 2})` });
+    group.append(
+      svgEl("circle", {
+        cx: size / 2,
+        cy: size / 2,
+        r: radius,
+        fill: "none",
+        stroke: "var(--track)",
+        "stroke-width": strokeWidth
+      })
+    );
+    let offset = 0;
+    data.models.forEach((model, index) => {
+      if (model.tokens <= 0 || total <= 0) return;
+      const length = (model.tokens / total) * circumference;
+      const circle = svgEl("circle", {
+        cx: size / 2,
+        cy: size / 2,
+        r: radius,
+        fill: "none",
+        stroke: colorFor(index),
+        "stroke-width": strokeWidth,
+        "stroke-dasharray": `${Math.max(0, length - 1.5)} ${circumference}`,
+        "stroke-dashoffset": -offset
+      });
+      const title = svgEl("title");
+      title.textContent = `${model.modelId} · ${fmtPct(model.share)}`;
+      circle.append(title);
+      group.append(circle);
+      offset += length;
+    });
+    svg.append(group);
+    chart.append(svg);
+    const center = el("div", "donut-center");
+    center.append(el("div", "donut-total", fmtTokens(total)));
+    center.append(el("div", "donut-sub", "tokens"));
+    chart.append(center);
+
+    const legend = el("div", "donut-legend");
+    data.models.forEach((model, index) => {
+      const row = el("div", "donut-row");
+      const dot = el("i", "donut-dot");
+      dot.style.background = colorFor(index);
+      row.append(
+        dot,
+        el("span", "donut-name", model.modelId),
+        el("span", "donut-pct", fmtPct(model.share)),
+        el("span", "donut-tokens", `${fmtTokens(model.tokens)} tokens`)
+      );
+      legend.append(row);
+    });
+
+    wrap.append(chart, legend);
+    return wrap;
+  }
+
+  function renderStats() {
+    dom.summary.style.display = "none";
+    dom.models.replaceChildren();
+    if (state.statsError) {
+      const box = el("div", "notice error");
+      box.append(el("div", "notice-title", "读取统计失败"));
+      box.append(el("div", "notice-body", state.statsError));
+      dom.models.append(box);
+      return;
+    }
+    if (!state.stats) {
+      dom.models.append(el("div", "empty", "读取统计中…"));
+      return;
+    }
+
+    const data = state.stats;
+    const view = el("div", "stats-view");
+
+    const strip = el("div", "stat-strip");
+    const stats = [
+      ["累计 Token 数", fmtTokens(data.totals.totalTokens), ""],
+      ["峰值 Token 数", fmtTokens(data.totals.peakTokens), data.totals.peakDate ? fmtDay(data.totals.peakDate).split(" ")[0] : ""],
+      ["最长聊天时长", fmtDuration(data.totals.longestChatMs), ""],
+      ["当前连续天数", `${data.totals.currentStreak} 天`, ""],
+      ["最长连续天数", `${data.totals.longestStreak} 天`, ""]
+    ];
+    for (const [key, value, sub] of stats) {
+      const box = el("div", "sstat");
+      box.append(el("div", "sstat-val", value));
+      if (sub) box.append(el("div", "sstat-sub", sub));
+      box.append(el("div", "sstat-key", key));
+      strip.append(box);
+    }
+    view.append(strip);
+
+    const heatCard = el("section", "chart-card");
+    const heatHead = el("div", "chart-head");
+    heatHead.append(el("div", "chart-title", "Token 活动"));
+    const heatSeg = el("div", "tabs mini");
+    for (const [id, label] of [
+      ["daily", "每日"],
+      ["weekly", "每周"],
+      ["cumulative", "累计"]
+    ]) {
+      const button = el("button", "tab", label);
+      button.type = "button";
+      button.classList.toggle("active", state.heatmapMode === id);
+      button.addEventListener("click", () => {
+        if (state.heatmapMode === id) return;
+        state.heatmapMode = id;
+        renderStats();
+      });
+      heatSeg.append(button);
+    }
+    heatHead.append(heatSeg);
+    heatCard.append(heatHead, buildHeatmap(data));
+    view.append(heatCard);
+
+    const trendCard = el("section", "chart-card");
+    const trendHead = el("div", "chart-head");
+    trendHead.append(el("div", "chart-title", "时间范围"));
+    const daySeg = el("div", "tabs mini");
+    for (const days of [7, 30]) {
+      const button = el("button", "tab", `近${days}日`);
+      button.type = "button";
+      button.classList.toggle("active", state.statsDays === days);
+      button.addEventListener("click", () => {
+        if (state.statsDays === days) return;
+        state.statsDays = days;
+        state.stats = null;
+        render();
+        loadStats();
+      });
+      daySeg.append(button);
+    }
+    trendHead.append(daySeg);
+    trendCard.append(trendHead);
+    trendCard.append(el("div", "chart-subtitle", "每日 Token 趋势图"));
+    const legend = el("div", "legend");
+    data.models.forEach((model, index) => {
+      const item = el("span", "legend-item");
+      const dot = el("i", "legend-dot");
+      dot.style.background = colorFor(index);
+      item.append(dot, document.createTextNode(model.modelId));
+      legend.append(item);
+    });
+    trendCard.append(legend, buildTrendSvg(data));
+    view.append(trendCard);
+
+    const donutCard = el("section", "chart-card");
+    donutCard.append(el("div", "chart-title", "模型用量"));
+    donutCard.append(buildDonut(data));
+    view.append(donutCard);
+
+    dom.models.append(view);
+  }
+
   function renderError(message) {
+    dom.summary.style.display = "";
     dom.summary.replaceChildren();
     dom.models.replaceChildren();
     const box = el("div", "notice error");
@@ -317,12 +765,22 @@ export function createPanel({ fetchData }) {
   }
 
   function render() {
+    if (state.view === "stats") {
+      renderStats();
+      dom.updated.textContent = state.statsError
+        ? "读取失败"
+        : state.stats
+          ? `更新于 ${fmtClock(state.updatedAt)}`
+          : "读取中…";
+      return;
+    }
     if (state.error) {
       renderError(state.error);
       dom.updated.textContent = "读取失败";
       return;
     }
     if (!state.data) {
+      dom.summary.style.display = "";
       dom.summary.replaceChildren();
       dom.models.replaceChildren(el("div", "empty", "读取中…"));
       return;
@@ -354,28 +812,64 @@ export function createPanel({ fetchData }) {
       if (reqId === state.reqId) {
         state.loading = false;
         dom.refresh.classList.remove("busy");
-        render();
+        if (state.view !== "stats") render();
+      }
+    }
+  }
+
+  async function loadStats({ silent = false } = {}) {
+    if (state.statsLoading) return;
+    if (typeof fetchStats !== "function") {
+      state.statsError = "当前服务端不支持统计接口，请更新插件。";
+      render();
+      return;
+    }
+    const reqId = ++state.statsReqId;
+    state.statsLoading = true;
+    if (!silent) {
+      dom.updated.textContent = "读取中…";
+      dom.refresh.classList.add("busy");
+    }
+    try {
+      const data = await fetchStats(state.statsDays);
+      if (reqId !== state.statsReqId) return;
+      state.stats = data;
+      state.statsError = null;
+      state.updatedAt = Date.now();
+    } catch (error) {
+      if (reqId !== state.statsReqId) return;
+      state.statsError = error?.message || String(error);
+    } finally {
+      if (reqId === state.statsReqId) {
+        state.statsLoading = false;
+        dom.refresh.classList.remove("busy");
+        if (state.view === "stats") render();
       }
     }
   }
 
   function apply(data) {
-    if (!data || !Array.isArray(data.models)) return;
+    if (!data || !Array.isArray(data.models) || !data.summary) return;
     if (data.range && data.range !== state.range) return;
     state.data = data;
     state.error = null;
     state.updatedAt = Date.now();
-    render();
+    if (state.view !== "stats") render();
   }
 
   function start() {
     buildTabs();
     buildViews();
-    dom.refresh.addEventListener("click", () => load());
+    dom.refresh.addEventListener("click", () => {
+      if (state.view === "stats") loadStats();
+      else load();
+    });
     render();
     load();
     state.timer = setInterval(() => {
-      if (!document.hidden) load({ silent: true });
+      if (document.hidden) return;
+      if (state.view === "stats") loadStats({ silent: true });
+      else load({ silent: true });
     }, REFRESH_MS);
   }
 

@@ -1,7 +1,7 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { createPanel } from "./render.js";
 
-const app = new App({ name: "zcode-model-usage", version: "0.3.0" }, {});
+const app = new App({ name: "zcode-model-usage", version: "0.4.0" }, {});
 
 function themeOf(context) {
   return context?.theme === "light" ? "light" : "dark";
@@ -21,7 +21,23 @@ async function fetchUsage(range) {
   return data;
 }
 
-const panel = createPanel({ fetchData: fetchUsage });
+async function fetchStats(days) {
+  const result = await app.callServerTool({ name: "get_stats", arguments: { days } });
+  if (result?.isError) {
+    const text = (result.content || [])
+      .map((item) => item?.text)
+      .filter(Boolean)
+      .join("\n");
+    throw new Error(text || "服务端返回错误");
+  }
+  const data = result?.structuredContent ?? result?.result?.structuredContent;
+  if (!data || !Array.isArray(data.heatmap) || !Array.isArray(data.trend)) {
+    throw new Error("服务端没有返回统计数据");
+  }
+  return data;
+}
+
+const panel = createPanel({ fetchData: fetchUsage, fetchStats });
 
 app.ontoolresult = (params) => {
   const data = params?.structuredContent ?? params?.result?.structuredContent;

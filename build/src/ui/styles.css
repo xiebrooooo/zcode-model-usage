@@ -430,6 +430,300 @@ body {
   padding: 32px 8px;
 }
 
+.stats-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stat-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 8px 10px;
+}
+
+.sstat {
+  min-width: 0;
+  text-align: center;
+  padding: 0 4px;
+  border-left: 1px solid var(--line);
+}
+
+.sstat:first-child {
+  border-left: 0;
+}
+
+.sstat-val {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sstat-sub {
+  font-size: 10px;
+  color: var(--faint);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sstat-key {
+  font-size: 11px;
+  color: var(--faint);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 11px 12px 10px;
+}
+
+.chart-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 7px;
+}
+
+.chart-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chart-head .tabs {
+  margin-left: auto;
+}
+
+.tabs.mini {
+  padding: 1px;
+}
+
+.tabs.mini .tab {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.chart-subtitle {
+  font-size: 12px;
+  color: var(--sub);
+  margin: 2px 0 4px;
+}
+
+.heatmap-wrap {
+  overflow-x: auto;
+  padding: 2px 0 4px;
+}
+
+.heatmap-body {
+  display: inline-flex;
+  gap: 4px;
+  --heat-cell: 10px;
+  --heat-gap: 3px;
+}
+
+.heatmap-days {
+  display: grid;
+  grid-template-rows: repeat(7, var(--heat-cell));
+  gap: var(--heat-gap);
+  margin-top: 17px;
+  font-size: 9px;
+  color: var(--faint);
+  align-items: center;
+  justify-items: center;
+}
+
+.heatmap-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--heat-gap);
+}
+
+.heatmap-months {
+  display: grid;
+  gap: var(--heat-gap);
+  height: 14px;
+  font-size: 9.5px;
+  color: var(--faint);
+  align-items: end;
+}
+
+.heatmap-months span {
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, var(--heat-cell));
+  gap: var(--heat-gap);
+}
+
+.heat-cell {
+  width: var(--heat-cell);
+  height: var(--heat-cell);
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.heat-cell.outside {
+  visibility: hidden;
+}
+
+.heat-cell.l1 {
+  background: color-mix(in srgb, var(--accent) 30%, var(--track));
+}
+
+.heat-cell.l2 {
+  background: color-mix(in srgb, var(--accent) 50%, var(--track));
+}
+
+.heat-cell.l3 {
+  background: color-mix(in srgb, var(--accent) 72%, var(--track));
+}
+
+.heat-cell.l4 {
+  background: var(--accent);
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+}
+
+.chart-svg text {
+  fill: var(--faint);
+  font-size: 10px;
+  font-family: var(--font);
+}
+
+.chart-svg .grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0 2px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 8px 2px 4px;
+  flex-wrap: wrap;
+}
+
+.donut-chart {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex: none;
+}
+
+.donut-chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+}
+
+.donut-total {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.donut-sub {
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.donut-legend {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.donut-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1px 6px;
+}
+
+.donut-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.donut-name {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.donut-pct {
+  font-size: 11.5px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.donut-tokens {
+  grid-column: 2 / 4;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .notice {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -499,5 +793,21 @@ body {
   .day-totals {
     margin-left: 0;
     width: 100%;
+  }
+
+  .chart-head .tabs {
+    order: 0;
+    width: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 8px;
+  }
+
+  .sstat {
+    border-left: 0;
   }
 }
