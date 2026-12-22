@@ -37049,10 +37049,108 @@ function queryStats(days = 7) {
     db.close();
   }
 }
+function queryDay(date5) {
+  const [year, month, day] = String(date5 || "").split("-").map(Number);
+  if (!year || !month || !day) throw new Error(`\u65E0\u6548\u65E5\u671F\uFF1A${date5}`);
+  const start = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const end = new Date(year, month - 1, day + 1, 0, 0, 0, 0);
+  const since = start.getTime();
+  const until = end.getTime();
+  const dbPath = process.env.ZCODE_USAGE_DB || DEFAULT_DB;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+  } catch (error62) {
+    throw new Error(`\u65E0\u6CD5\u6253\u5F00\u7528\u91CF\u6570\u636E\u5E93 ${dbPath}\uFF1A${error62.message}`);
+  }
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+    const rows = db.prepare(
+      `SELECT provider_id AS providerId,
+                model_id AS modelId,
+                COUNT(*) AS requests,
+                COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS errors,
+                COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                COALESCE(SUM(output_tokens), 0) AS outputTokens,
+                COALESCE(SUM(reasoning_tokens), 0) AS reasoningTokens,
+                COALESCE(SUM(cache_read_input_tokens), 0) AS cacheReadTokens,
+                COALESCE(SUM(cache_creation_input_tokens), 0) AS cacheWriteTokens,
+                COALESCE(SUM(computed_total_tokens), 0) AS totalTokens,
+                AVG(time_to_first_token_ms) AS avgTtft,
+                COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
+                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
+                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+         FROM model_usage
+         WHERE started_at >= ? AND started_at < ?
+         GROUP BY provider_id, model_id
+         ORDER BY totalTokens DESC`
+    ).all(since, until);
+    const names = readProviderNames();
+    const dayTotals = rows.reduce(
+      (acc, row) => {
+        acc.requests += row.requests;
+        acc.errors += row.errors;
+        acc.inputTokens += row.inputTokens;
+        acc.outputTokens += row.outputTokens;
+        acc.cacheReadTokens += row.cacheReadTokens;
+        acc.cacheWriteTokens += row.cacheWriteTokens;
+        acc.totalTokens += row.totalTokens;
+        acc.genOutputTokens += row.genOutputTokens;
+        acc.genDurationMs += row.genDurationMs;
+        return acc;
+      },
+      {
+        requests: 0,
+        errors: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 0,
+        genOutputTokens: 0,
+        genDurationMs: 0
+      }
+    );
+    const dayHitBase = dayTotals.inputTokens > 0 ? dayTotals.inputTokens : dayTotals.cacheWriteTokens + dayTotals.cacheReadTokens;
+    const models = rows.map((row) => {
+      const hitBase = row.inputTokens > 0 ? row.inputTokens : row.cacheWriteTokens + row.cacheReadTokens;
+      return {
+        providerId: row.providerId,
+        providerName: names.get(row.providerId) || row.providerId.slice(0, 8),
+        modelId: row.modelId,
+        requests: row.requests,
+        errors: row.errors,
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        reasoningTokens: row.reasoningTokens,
+        cacheReadTokens: row.cacheReadTokens,
+        cacheWriteTokens: row.cacheWriteTokens,
+        totalTokens: row.totalTokens,
+        cacheHitRate: ratio(row.cacheReadTokens, hitBase),
+        avgTps: row.genDurationMs > 0 ? row.genOutputTokens * 1e3 / row.genDurationMs : null,
+        avgTtft: row.avgTtft,
+        share: ratio(row.totalTokens, dayTotals.totalTokens)
+      };
+    });
+    const label = localDateString(since);
+    return {
+      date: label,
+      totalTokens: dayTotals.totalTokens,
+      requests: dayTotals.requests,
+      errors: dayTotals.errors,
+      cacheHitRate: ratio(dayTotals.cacheReadTokens, dayHitBase),
+      avgTps: dayTotals.genDurationMs > 0 ? dayTotals.genOutputTokens * 1e3 / dayTotals.genDurationMs : null,
+      models
+    };
+  } finally {
+    db.close();
+  }
+}
 
 // build/src/server.mjs
 var SERVER_NAME = "zcode-model-usage";
-var VERSION = "0.4.0";
+var VERSION = "0.5.0";
 var SURFACE_ID = "model-usage";
 var PANEL_URI = `ui://${SERVER_NAME}/panel.html`;
 var HTML_MIME = "text/html;profile=mcp-app";
@@ -37093,6 +37191,24 @@ async function main() {
       return {
         content: [
           { type: "text", text: `\u5DF2\u8BFB\u53D6\u7528\u91CF\u7EDF\u8BA1\uFF08\u8FD1 ${data.rangeDays} \u5929\u8D8B\u52BF\uFF09\u3002` }
+        ],
+        structuredContent: data
+      };
+    }
+  );
+  server.registerTool(
+    "get_day",
+    {
+      description: "Read one local calendar day's per-model usage, cache hit rate and average speed (for the heatmap drill-down).",
+      inputSchema: { date: external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/) },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ["app"] } }
+    },
+    async ({ date: date5 }) => {
+      const data = queryDay(date5);
+      return {
+        content: [
+          { type: "text", text: `\u5DF2\u8BFB\u53D6 ${data.date} \u7684\u7528\u91CF\uFF08${data.models.length} \u4E2A\u6A21\u578B\uFF09\u3002` }
         ],
         structuredContent: data
       };

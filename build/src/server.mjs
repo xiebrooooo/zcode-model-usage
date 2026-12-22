@@ -4,10 +4,10 @@ import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { queryUsage, queryStats, RANGES } from "./db.mjs";
+import { queryUsage, queryStats, queryDay, RANGES } from "./db.mjs";
 
 const SERVER_NAME = "zcode-model-usage";
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const SURFACE_ID = "model-usage";
 const PANEL_URI = `ui://${SERVER_NAME}/panel.html`;
 const HTML_MIME = "text/html;profile=mcp-app";
@@ -54,6 +54,26 @@ export async function main() {
       return {
         content: [
           { type: "text", text: `已读取用量统计（近 ${data.rangeDays} 天趋势）。` }
+        ],
+        structuredContent: data
+      };
+    }
+  );
+
+  server.registerTool(
+    "get_day",
+    {
+      description:
+        "Read one local calendar day's per-model usage, cache hit rate and average speed (for the heatmap drill-down).",
+      inputSchema: { date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ["app"] } }
+    },
+    async ({ date }) => {
+      const data = queryDay(date);
+      return {
+        content: [
+          { type: "text", text: `已读取 ${data.date} 的用量（${data.models.length} 个模型）。` }
         ],
         structuredContent: data
       };

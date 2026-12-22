@@ -7,7 +7,6 @@ const RANGES = [
 
 const VIEWS = [
   { id: "overview", label: "概览" },
-  { id: "daily", label: "按天" },
   { id: "stats", label: "统计" }
 ];
 
@@ -130,6 +129,10 @@ function fmtShortDate(date, compact) {
   return compact ? `${m}/${d}` : `${m}月${d}日`;
 }
 
+function todayKey() {
+  return dateKey(new Date());
+}
+
 function niceMax(value) {
   if (!Number.isFinite(value) || value <= 0) return 1;
   const power = 10 ** Math.floor(Math.log10(value));
@@ -156,7 +159,7 @@ function smoothPath(points) {
   return d;
 }
 
-export function createPanel({ fetchData, fetchStats }) {
+export function createPanel({ fetchData, fetchStats, fetchDay }) {
   const dom = {
     tabs: document.getElementById("tabs"),
     views: document.getElementById("views"),
@@ -181,7 +184,12 @@ export function createPanel({ fetchData, fetchStats }) {
     statsError: null,
     statsLoading: false,
     statsReqId: 0,
-    heatmapMode: "daily"
+    heatmapMode: "daily",
+    selectedDay: todayKey(),
+    dayDetail: null,
+    dayError: null,
+    dayLoading: false,
+    dayReqId: 0
   };
 
   function setTheme(theme) {
@@ -235,11 +243,7 @@ export function createPanel({ fetchData, fetchStats }) {
     }
     if (dom.viewNote) {
       dom.viewNote.textContent =
-        state.view === "daily"
-          ? "每天 × 每个模型的用量、缓存命中率与平均速度"
-          : state.view === "stats"
-            ? "累计统计、Token 活动热力图与每日趋势"
-            : "";
+        state.view === "stats" ? "累计统计、热力图（点格子看当天明细）与每日趋势" : "";
     }
     if (dom.tabs) dom.tabs.style.display = state.view === "stats" ? "none" : "";
   }
@@ -337,40 +341,60 @@ export function createPanel({ fetchData, fetchStats }) {
     for (const model of data.models) dom.models.append(renderModel(model));
   }
 
-  function renderDay(day) {
-    const card = el("section", "day");
+  function renderDayDetail() {
+    const card = el("section", "chart-card day-detail");
+    const date = state.selectedDay;
+    const day = state.dayDetail && state.dayDetail.date === date ? state.dayDetail : null;
 
     const head = el("div", "day-head");
-    head.append(el("div", "day-date", fmtDay(day.date)));
-    const totals = el("div", "day-totals");
-    totals.append(
-      el("span", "day-total", `${fmtTokens(day.totalTokens)} tokens`),
-      el("span", "day-total", `${fmtCount(day.requests)} 次`),
-      el("span", "day-total", `命中 ${fmtPct(day.cacheHitRate)}`),
-      el("span", "day-total", `${fmtTps(day.avgTps)} tok/s`)
-    );
-    head.append(totals);
+    const title = el("div", "day-date");
+    title.append(document.createTextNode(fmtDay(date)), el("span", "day-tag", "当日明细"));
+    head.append(title);
+    if (day) {
+      const totals = el("div", "day-totals");
+      totals.append(
+        el("span", "day-total", `${fmtTokens(day.totalTokens)} tokens`),
+        el("span", "day-total", `${fmtCount(day.requests)} 次`),
+        el("span", "day-total", `命中 ${fmtPct(day.cacheHitRate)}`),
+        el("span", "day-total", `${fmtTps(day.avgTps)} tok/s`)
+      );
+      head.append(totals);
+    }
     card.append(head);
 
+    if (state.dayError) {
+      card.append(el("div", "empty small dm-error", `读取失败：${state.dayError}`));
+      return card;
+    }
+    if (!day) {
+      card.append(el("div", "empty small", state.dayLoading ? "读取当天明细…" : "点击上方热力图格子查看当天明细"));
+      return card;
+    }
     if (!day.models.length) {
       card.append(el("div", "empty small", "当天没有调用记录"));
       return card;
     }
 
-    for (const model of day.models) {
+    const body = el("div", "day-detail-body");
+    body.append(buildDonut(day, false));
+
+    const rows = el("div", "day-models");
+    day.models.forEach((model, index) => {
       const row = el("div", "day-model");
       row.title = `${model.providerName} · ${model.modelId}`;
 
       const top = el("div", "dm-top");
-      top.append(el("span", "dm-name", model.modelId));
-      top.append(el("span", "dm-tokens", fmtTokens(model.totalTokens)));
+      const dot = el("i", "dm-dot");
+      dot.style.background = colorFor(index);
+      top.append(dot, el("span", "dm-name", model.modelId), el("span", "dm-tokens", fmtTokens(model.totalTokens)));
       row.append(top);
 
       const metrics = el("div", "dm-metrics");
       metrics.append(
         el("span", "dm-metric", `缓存命中 ${fmtPct(model.cacheHitRate)}`),
         el("span", "dm-metric", `平均速度 ${fmtTps(model.avgTps)} tok/s`),
-        el("span", "dm-metric", `${fmtCount(model.requests)} 次`)
+        el("span", "dm-metric", `${fmtCount(model.requests)} 次`),
+        el("span", "dm-metric", `占比 ${fmtPct(model.share)}`)
       );
       if (model.errors > 0) {
         metrics.append(el("span", "dm-metric dm-error", `${fmtCount(model.errors)} 次错误`));
@@ -383,19 +407,11 @@ export function createPanel({ fetchData, fetchStats }) {
       bar.append(fill);
       row.append(bar);
 
-      card.append(row);
-    }
+      rows.append(row);
+    });
+    body.append(rows);
+    card.append(body);
     return card;
-  }
-
-  function renderDaily(data) {
-    dom.models.replaceChildren();
-    const days = Array.isArray(data.daily) ? data.daily : [];
-    if (!days.length) {
-      dom.models.append(el("div", "empty", "这个时间范围内还没有调用记录。"));
-      return;
-    }
-    for (const day of days) dom.models.append(renderDay(day));
   }
 
   function heatmapValues(data, mode) {
@@ -479,13 +495,16 @@ export function createPanel({ fetchData, fetchStats }) {
       for (let row = 0; row < 7; row += 1) {
         const d = addDays(startMonday, col * 7 + row);
         const key = dateKey(d);
-        const cell = el("div", "heat-cell");
+        const cell = el("button", "heat-cell");
+        cell.type = "button";
         if (d < first || d > last) {
           cell.classList.add("outside");
+          cell.disabled = true;
         } else {
           const value = values.get(key) || 0;
           const level = value <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((value / maxValue) * 4)));
           cell.classList.add(`l${level}`);
+          if (key === state.selectedDay) cell.classList.add("selected");
           const source = byDate.get(key);
           const suffix =
             state.heatmapMode === "weekly"
@@ -494,6 +513,8 @@ export function createPanel({ fetchData, fetchStats }) {
                 ? "（累计）"
                 : "";
           cell.title = `${key} · ${fmtTokens(value)} tokens · ${fmtCount(source?.requests || 0)} 次${suffix}`;
+          cell.setAttribute("aria-label", `${key} 当日明细`);
+          cell.addEventListener("click", () => selectDay(key));
         }
         grid.append(cell);
       }
@@ -585,14 +606,15 @@ export function createPanel({ fetchData, fetchStats }) {
     return svg;
   }
 
-  function buildDonut(data) {
-    const wrap = el("div", "donut-wrap");
+  function buildDonut(data, showLegend = true) {
+    const wrap = el("div", showLegend ? "donut-wrap" : "donut-wrap compact");
     const chart = el("div", "donut-chart");
     const size = 132;
     const radius = 50;
     const strokeWidth = 16;
     const circumference = 2 * Math.PI * radius;
-    const total = data.models.reduce((sum, m) => sum + m.tokens, 0);
+    const valueOf = (model) => Number(model.tokens ?? model.totalTokens) || 0;
+    const total = data.models.reduce((sum, m) => sum + valueOf(m), 0);
     const svg = svgEl("svg", { viewBox: `0 0 ${size} ${size}`, role: "img", "aria-label": "模型用量占比" });
     const group = svgEl("g", { transform: `rotate(-90 ${size / 2} ${size / 2})` });
     group.append(
@@ -607,8 +629,9 @@ export function createPanel({ fetchData, fetchStats }) {
     );
     let offset = 0;
     data.models.forEach((model, index) => {
-      if (model.tokens <= 0 || total <= 0) return;
-      const length = (model.tokens / total) * circumference;
+      const value = valueOf(model);
+      if (value <= 0 || total <= 0) return;
+      const length = (value / total) * circumference;
       const circle = svgEl("circle", {
         cx: size / 2,
         cy: size / 2,
@@ -620,7 +643,7 @@ export function createPanel({ fetchData, fetchStats }) {
         "stroke-dashoffset": -offset
       });
       const title = svgEl("title");
-      title.textContent = `${model.modelId} · ${fmtPct(model.share)}`;
+      title.textContent = `${model.modelId} · ${fmtPct(model.share ?? value / total)}`;
       circle.append(title);
       group.append(circle);
       offset += length;
@@ -632,21 +655,23 @@ export function createPanel({ fetchData, fetchStats }) {
     center.append(el("div", "donut-sub", "tokens"));
     chart.append(center);
 
-    const legend = el("div", "donut-legend");
-    data.models.forEach((model, index) => {
-      const row = el("div", "donut-row");
-      const dot = el("i", "donut-dot");
-      dot.style.background = colorFor(index);
-      row.append(
-        dot,
-        el("span", "donut-name", model.modelId),
-        el("span", "donut-pct", fmtPct(model.share)),
-        el("span", "donut-tokens", `${fmtTokens(model.tokens)} tokens`)
-      );
-      legend.append(row);
-    });
-
-    wrap.append(chart, legend);
+    wrap.append(chart);
+    if (showLegend) {
+      const legend = el("div", "donut-legend");
+      data.models.forEach((model, index) => {
+        const row = el("div", "donut-row");
+        const dot = el("i", "donut-dot");
+        dot.style.background = colorFor(index);
+        row.append(
+          dot,
+          el("span", "donut-name", model.modelId),
+          el("span", "donut-pct", fmtPct(model.share)),
+          el("span", "donut-tokens", `${fmtTokens(model.tokens)} tokens`)
+        );
+        legend.append(row);
+      });
+      wrap.append(legend);
+    }
     return wrap;
   }
 
@@ -687,7 +712,7 @@ export function createPanel({ fetchData, fetchStats }) {
 
     const heatCard = el("section", "chart-card");
     const heatHead = el("div", "chart-head");
-    heatHead.append(el("div", "chart-title", "Token 活动"));
+    heatHead.append(el("div", "chart-title", "Token 活动"), el("span", "chart-hint", "点格子看当天"));
     const heatSeg = el("div", "tabs mini");
     for (const [id, label] of [
       ["daily", "每日"],
@@ -707,6 +732,7 @@ export function createPanel({ fetchData, fetchStats }) {
     heatHead.append(heatSeg);
     heatCard.append(heatHead, buildHeatmap(data));
     view.append(heatCard);
+    view.append(renderDayDetail());
 
     const trendCard = el("section", "chart-card");
     const trendHead = el("div", "chart-head");
@@ -738,11 +764,6 @@ export function createPanel({ fetchData, fetchStats }) {
     });
     trendCard.append(legend, buildTrendSvg(data));
     view.append(trendCard);
-
-    const donutCard = el("section", "chart-card");
-    donutCard.append(el("div", "chart-title", "模型用量"));
-    donutCard.append(buildDonut(data));
-    view.append(donutCard);
 
     dom.models.append(view);
   }
@@ -786,8 +807,7 @@ export function createPanel({ fetchData, fetchStats }) {
       return;
     }
     renderSummary(state.data);
-    if (state.view === "daily") renderDaily(state.data);
-    else renderModels(state.data);
+    renderModels(state.data);
     dom.updated.textContent = `更新于 ${fmtClock(state.updatedAt)}`;
   }
 
@@ -843,7 +863,49 @@ export function createPanel({ fetchData, fetchStats }) {
       if (reqId === state.statsReqId) {
         state.statsLoading = false;
         dom.refresh.classList.remove("busy");
-        if (state.view === "stats") render();
+        if (state.view === "stats") {
+          const dates = state.stats?.heatmap?.map((row) => row.date) || [];
+          if (dates.length && !dates.includes(state.selectedDay)) {
+            state.selectedDay = dates[dates.length - 1];
+            state.dayDetail = null;
+          }
+          if (state.stats) loadDay(state.selectedDay, { silent: true });
+          render();
+        }
+      }
+    }
+  }
+
+  function selectDay(date) {
+    if (state.selectedDay === date) return;
+    state.selectedDay = date;
+    state.dayDetail = null;
+    state.dayError = null;
+    renderStats();
+    loadDay(date);
+  }
+
+  async function loadDay(date) {
+    if (typeof fetchDay !== "function") {
+      state.dayError = "当前服务端不支持按天明细接口，请更新插件。";
+      if (state.view === "stats") renderStats();
+      return;
+    }
+    const reqId = ++state.dayReqId;
+    state.dayLoading = true;
+    try {
+      const data = await fetchDay(date);
+      if (reqId !== state.dayReqId) return;
+      if (data.date !== state.selectedDay) return;
+      state.dayDetail = data;
+      state.dayError = null;
+    } catch (error) {
+      if (reqId !== state.dayReqId) return;
+      state.dayError = error?.message || String(error);
+    } finally {
+      if (reqId === state.dayReqId) {
+        state.dayLoading = false;
+        if (state.view === "stats") renderStats();
       }
     }
   }

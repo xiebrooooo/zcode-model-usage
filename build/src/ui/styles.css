@@ -573,14 +573,88 @@ body {
 }
 
 .heat-cell {
+  appearance: none;
+  display: block;
+  padding: 0;
+  border: 0;
   width: var(--heat-cell);
   height: var(--heat-cell);
   border-radius: 2px;
   background: var(--track);
+  cursor: pointer;
+}
+
+.heat-cell:not(.outside):hover {
+  outline: 1px solid var(--text);
+  outline-offset: 0;
+}
+
+.heat-cell.selected {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
 }
 
 .heat-cell.outside {
   visibility: hidden;
+  pointer-events: none;
+}
+
+.chart-hint {
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.day-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--track);
+  color: var(--sub);
+  font-size: 10px;
+  font-weight: 400;
+  vertical-align: 1px;
+}
+
+.day-detail-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.day-models {
+  flex: 1;
+  min-width: 200px;
+}
+
+.dm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  align-self: center;
+}
+
+.donut-wrap.compact {
+  padding: 0;
+  gap: 0;
+  flex: none;
+}
+
+.donut-wrap.compact .donut-chart {
+  width: 108px;
+  height: 108px;
+}
+
+.donut-wrap.compact .donut-total {
+  font-size: 13px;
+}
+
+.day-detail .day-model:first-child {
+  border-top: 0;
+  padding-top: 2px;
 }
 
 .heat-cell.l1 {
@@ -809,5 +883,9 @@ body {
 
   .sstat {
     border-left: 0;
+  }
+
+  .day-detail-body {
+    flex-wrap: wrap;
   }
 }
