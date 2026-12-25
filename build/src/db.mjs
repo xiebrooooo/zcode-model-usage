@@ -71,9 +71,13 @@ export function queryUsage(range = "7d") {
                 AVG(time_to_first_token_ms) AS avgTtft,
                 MAX(started_at) AS lastAt,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN output_tokens - COALESCE(reasoning_tokens, 0) ELSE 0 END), 0) AS genOutputTokens,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN CASE WHEN duration_ms - time_to_first_token_ms < 1000
+                                            THEN 1000 ELSE duration_ms - time_to_first_token_ms END
+                                  ELSE 0 END), 0) AS genDurationMs
          FROM model_usage
          WHERE started_at >= ? AND started_at <= ?
          GROUP BY provider_id, model_id
@@ -83,10 +87,11 @@ export function queryUsage(range = "7d") {
 
     const lastRows = db
       .prepare(
-        `SELECT providerId, modelId, outputTokens, durationMs, ttft, startedAt
+        `SELECT providerId, modelId, outputTokens, reasoningTokens, durationMs, ttft, startedAt
          FROM (
            SELECT provider_id AS providerId, model_id AS modelId,
-                  output_tokens AS outputTokens, duration_ms AS durationMs,
+                  output_tokens AS outputTokens, reasoning_tokens AS reasoningTokens,
+                  duration_ms AS durationMs,
                   time_to_first_token_ms AS ttft, started_at AS startedAt,
                   ROW_NUMBER() OVER (PARTITION BY provider_id, model_id
                                      ORDER BY started_at DESC) AS rn
@@ -108,9 +113,13 @@ export function queryUsage(range = "7d") {
                 COALESCE(SUM(computed_total_tokens), 0) AS totalTokens,
                 AVG(time_to_first_token_ms) AS avgTtft,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN output_tokens - COALESCE(reasoning_tokens, 0) ELSE 0 END), 0) AS genOutputTokens,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN CASE WHEN duration_ms - time_to_first_token_ms < 1000
+                                            THEN 1000 ELSE duration_ms - time_to_first_token_ms END
+                                  ELSE 0 END), 0) AS genDurationMs
          FROM model_usage
          WHERE started_at >= ? AND started_at <= ?`
       )
@@ -131,9 +140,13 @@ export function queryUsage(range = "7d") {
                 COALESCE(SUM(computed_total_tokens), 0) AS totalTokens,
                 AVG(time_to_first_token_ms) AS avgTtft,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN output_tokens - COALESCE(reasoning_tokens, 0) ELSE 0 END), 0) AS genOutputTokens,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN CASE WHEN duration_ms - time_to_first_token_ms < 1000
+                                            THEN 1000 ELSE duration_ms - time_to_first_token_ms END
+                                  ELSE 0 END), 0) AS genDurationMs
          FROM model_usage
          WHERE started_at >= ? AND started_at <= ?
          GROUP BY day, provider_id, model_id
@@ -147,7 +160,11 @@ export function queryUsage(range = "7d") {
     const models = perModel.map((row) => {
       const hitBase = row.inputTokens > 0 ? row.inputTokens : row.cacheWriteTokens + row.cacheReadTokens;
       const last = lastByModel.get(`${row.providerId}\u0000${row.modelId}`);
-      const lastGenMs = last && last.durationMs > last.ttft ? last.durationMs - last.ttft : 0;
+      const lastVisible = last ? Math.max(0, last.outputTokens - (last.reasoningTokens || 0)) : 0;
+      const lastGenMs =
+        last && last.durationMs > last.ttft && lastVisible > 0
+          ? Math.max(last.durationMs - last.ttft, 1000)
+          : 0;
       return {
         providerId: row.providerId,
         providerName: names.get(row.providerId) || row.providerId.slice(0, 8),
@@ -163,7 +180,7 @@ export function queryUsage(range = "7d") {
         totalTokens: row.totalTokens,
         cacheHitRate: ratio(row.cacheReadTokens, hitBase),
         avgTps: row.genDurationMs > 0 ? (row.genOutputTokens * 1000) / row.genDurationMs : null,
-        lastTps: lastGenMs > 0 ? (last.outputTokens * 1000) / lastGenMs : null,
+        lastTps: lastGenMs > 0 ? (lastVisible * 1000) / lastGenMs : null,
         avgTtft: row.avgTtft,
         lastAt: row.lastAt,
         share: ratio(row.totalTokens, totals.totalTokens)
@@ -483,9 +500,13 @@ export function queryDay(date) {
                 COALESCE(SUM(computed_total_tokens), 0) AS totalTokens,
                 AVG(time_to_first_token_ms) AS avgTtft,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN output_tokens ELSE 0 END), 0) AS genOutputTokens,
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN output_tokens - COALESCE(reasoning_tokens, 0) ELSE 0 END), 0) AS genOutputTokens,
                 COALESCE(SUM(CASE WHEN duration_ms > time_to_first_token_ms
-                                  THEN duration_ms - time_to_first_token_ms ELSE 0 END), 0) AS genDurationMs
+                                  AND output_tokens > COALESCE(reasoning_tokens, 0)
+                                  THEN CASE WHEN duration_ms - time_to_first_token_ms < 1000
+                                            THEN 1000 ELSE duration_ms - time_to_first_token_ms END
+                                  ELSE 0 END), 0) AS genDurationMs
          FROM model_usage
          WHERE started_at >= ? AND started_at < ?
          GROUP BY provider_id, model_id

@@ -1,7 +1,7 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { createPanel } from "./render.js";
 
-const app = new App({ name: "zcode-model-usage", version: "0.5.0" }, {});
+const app = new App({ name: "zcode-model-usage", version: "0.6.0" }, {});
 
 function themeOf(context) {
   return context?.theme === "light" ? "light" : "dark";

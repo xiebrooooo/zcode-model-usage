@@ -2,7 +2,7 @@
 
 一个 ZCode 桌面端插件：按模型查看缓存命中率、速度、平均速度与 token 用量，支持点击热力图查看每天明细和使用统计图表，并在输入框状态栏显示最近一次生成速度。
 
-![version](https://img.shields.io/badge/version-0.5.0-blue)
+![version](https://img.shields.io/badge/version-0.6.0-blue)
 
 ## 功能
 
@@ -18,42 +18,38 @@
 - **状态栏速度徽标**：输入框右下角显示最近一次已完成请求的生成速度（如 `224.2 tok/s`），每 5 秒刷新；悬停可看模型、24 小时平均速度、首字耗时与时间，点击立即刷新
 - **只读**：只读取本地 `~/.zcode/cli/db/db.sqlite` 的 `model_usage` / `turn_usage` 表，不写数据库，不联网
 
-## 安装
+## 安装（从 GitHub 市场）
 
-前提：Windows 桌面版 ZCode（开发与验证环境为 ZCode 4.2.0）。插件通过 ZCode 自带的宿主运行时启动 MCP 服务，不需要单独安装 Node。
+前提：Windows 桌面版 ZCode（开发与验证环境为 ZCode 4.2.0，扩展 API `^1.4.0`）。插件通过 ZCode 自带的宿主运行时启动 MCP 服务，不需要单独安装 Node。
 
-1. 克隆仓库：
+1. 打开 ZCode 的 **插件市场 → 添加 → 添加插件市场**，粘贴仓库地址：
 
-   ```bash
-   git clone https://github.com/xiebrooooo/zcode-model-usage.git
-   cd zcode-model-usage
+   ```text
+   https://github.com/xiebrooooo/zcode-model-usage
    ```
 
-2. 写入本机 ZCode 路径（二选一）：
+2. 切到 **个人（Personal）**，找到 `zcode-model-usage`（显示名「模型用量」），点击安装并启用。
 
-   - 自动：`node scripts/configure.mjs`（会查找 `%LOCALAPPDATA%\Programs\ZCode\ZCode.exe` 和 `C:\Program Files\ZCode\ZCode.exe`）
-   - 手动：编辑 `plugins/zcode-model-usage/.zcode-plugin/plugin.json`，把 `__ZCODE_EXE__` 换成 `ZCode.exe` 完整路径，把 `__ZCODE_CJS__` 换成 `resources/glm/zcode.cjs` 完整路径
+3. 左侧栏出现「模型用量」。
 
-3. 打开 ZCode 的 **插件市场 → 添加 → 添加插件市场**，粘贴仓库里的 `plugins` 文件夹路径。
-
-4. 切到 **个人（Personal）**，打开 `dev-zcode-model-usage`，安装并启用 `zcode-model-usage`。
-
-5. 左侧栏出现「模型用量」。
+插件启动器 `plugins/zcode-model-usage/launch.cmd` 会自动查找 `ZCode.exe`（`%LOCALAPPDATA%\Programs\ZCode`、`C:\Program Files\ZCode`、`%ProgramFiles(x86)%\ZCode`）。如果 ZCode 装在自定义位置，设置环境变量 `ZCODE_EXE` 为 `ZCode.exe` 的完整路径，或直接修改 `launch.cmd`。
 
 ## 更新
 
-1. 插件市场 → 右上角「市场源」→ 对 `dev-zcode-model-usage` 点刷新
+1. 插件市场 → 右上角「市场源」→ 对 `zcode-model-usage` 点刷新
 2. 右上角「插件管理」→ 模型用量 → 更新
-3. 安装的是副本，改源码后必须走这两步；状态栏徽标需要重新加载窗口或重启 ZCode
+3. 状态栏徽标需要重新加载窗口或重启 ZCode
 
 ## 数据口径
 
 - 只读 `%USERPROFILE%\.zcode\cli\db\db.sqlite` 的 `model_usage` / `turn_usage` 表。
-- 缓存命中率 = `cache_read / input`（`input` 已包含缓存读写，与 ZCode 官方口径一致；`input` 为 0 时回退到 `cache_read / (cache_write + cache_read)`）。
-- 速度 = `output_tokens × 1000 / (duration_ms − time_to_first_token_ms)`；窗口平均值为合计相除。
+- 缓存命中率 = `cache_read / input`（`input` 已包含缓存读写；`input` 为 0 时回退到 `cache_read / (cache_write + cache_read)`）。
+- **速度** = `(output_tokens − reasoning_tokens) × 1000 / max(duration_ms − time_to_first_token_ms, 1000)`；平均值为窗口内合计。
+  - `output_tokens` 包含 `reasoning_tokens`，而 `time_to_first_token_ms` 记到首个可见 token；reasoning 在首个可见 token 之前生成，直接拿总 output 算会把速度放大到几千甚至几万 tok/s，所以分子只算可见输出。
+  - `duration_ms − ttft` 不足 1 秒时按 1 秒算，避免整包返回/突发 chunk 时窗口只有几十毫秒导致速度飙高。
 - 用量 = `computed_total_tokens`（input + output）；数据库没有费用字段，所以只显示 token。
 - provider 显示名读 `~/.zcode/v2/provider_config.json`，读不到时显示短 id。
-- 「统计」视图用本地时区日期分组（`date(started_at / 1000, 'unixepoch', 'localtime')`）；热力图点击的当日明细按本地当天 0 点到次日 0 点的区间查询。
+- 「统计」视图用本地时区日期分组；热力图点击的当日明细按本地当天 0 点到次日 0 点的区间查询。
 - 统计视图的累计 Token 数为全表合计；峰值 Token 数为单日最高合计；最长聊天时长为单个会话的 `turn_usage.duration_ms` 之和的最大值；连续天数按当天有调用记录计算。
 - 状态栏徽标取全应用最近一条已完成请求（不区分会话）。
 
@@ -85,6 +81,8 @@ cd build && node test-server.mjs zcode-host                    # 用 ZCode 宿�
 
 ```
 .
+├─ marketplace.json                      # GitHub 市场清单（仓库根目录）
+├─ .claude-plugin/marketplace.json       # 兼容清单（与根目录相同）
 ├─ build/                                # 构建脚本与源码
 │  ├─ build.mjs
 │  ├─ test-server.mjs
@@ -93,12 +91,10 @@ cd build && node test-server.mjs zcode-host                    # 用 ZCode 宿�
 │     ├─ server.mjs                      # MCP server
 │     ├─ extension.mjs                   # 扩展进程：速度徽标
 │     └─ ui/                             # 面板前端（原生 DOM + SVG 图表，无框架）
-├─ plugins/
-│  ├─ marketplace.json                   # 本地测试市场清单
-│  └─ zcode-model-usage/
-│     ├─ .zcode-plugin/plugin.json       # 插件清单
-│     └─ dist/                           # 构建产物（可直接安装）
-└─ scripts/configure.mjs                 # 写入本机 ZCode 路径
+└─ plugins/zcode-model-usage/
+   ├─ .zcode-plugin/plugin.json          # 插件清单
+   ├─ launch.cmd                         # 自动查找 ZCode.exe 并启动 MCP 服务
+   └─ dist/                              # 构建产物（可直接安装）
 ```
 
 ## 注意与已知限制
@@ -107,5 +103,5 @@ cd build && node test-server.mjs zcode-host                    # 用 ZCode 宿�
 - 状态栏徽标使用 `slots["composer.status"]` 槽位。该槽位文字颜色由宿主统一设为次级灰，扩展额外注入一条只匹配 `data-extension-item$="/model-usage-speed"` 的 CSS 将它提亮并加粗；ZCode 改 DOM 后可能失效，失效只会回到宿主灰字，不影响其他界面。
 - 徽标位于输入框内部右侧（模型选择器左边），不在「处理中 / 文件变更 / 已结束」那一排；那一排是宿主自己的活动状态，插件槽位进不去。
 - 数据库只在请求完成后落库，所以徽标不是逐 token 实时速度，长回复会在每次请求结束时更新。
-- 插件依赖 ZCode 的 Electron/Node 宿主（`node:sqlite`）和 Windows 安装路径，目前仅支持 Windows 桌面端；Web 远程会话不支持插件界面。
+- 插件依赖 ZCode 的 Electron/Node 宿主（`node:sqlite`）和 Windows 启动器，目前仅支持 Windows 桌面端；Web 远程会话不支持插件界面。
 - 未公开的 slot 与扩展 API 依赖 ZCode 4.2.0（扩展 API `^1.4.0`）；升级 ZCode 后可能需要调整。

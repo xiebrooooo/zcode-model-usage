@@ -1,6 +1,6 @@
 {
   "name": "zcode-model-usage",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "按模型查看缓存命中率、速度、平均速度与 token 用量，并在输入框状态栏显示实时速度",
   "extension": {
     "engines": {
@@ -25,15 +25,14 @@
   "mcpServers": {
     "usage": {
       "type": "stdio",
-      "command": "__ZCODE_EXE__",
+      "command": "cmd.exe",
       "args": [
-        "__ZCODE_CJS__",
-        "__zcode-plugin-host",
-        "${ZCODE_PLUGIN_ROOT}/dist/server.mjs"
+        "/d",
+        "/c",
+        "${ZCODE_PLUGIN_ROOT}\\launch.cmd"
       ],
       "cwd": "${ZCODE_PROJECT_DIR}",
       "env": {
-        "ELECTRON_RUN_AS_NODE": "1",
         "ZCODE_WORKSPACE_ROOT": "${ZCODE_PROJECT_DIR}"
       }
     }

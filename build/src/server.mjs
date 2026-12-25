@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { queryUsage, queryStats, queryDay, RANGES } from "./db.mjs";
 
 const SERVER_NAME = "zcode-model-usage";
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const SURFACE_ID = "model-usage";
 const PANEL_URI = `ui://${SERVER_NAME}/panel.html`;
 const HTML_MIME = "text/html;profile=mcp-app";

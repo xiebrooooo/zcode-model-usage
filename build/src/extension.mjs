@@ -66,10 +66,10 @@ function readLatestSpeed() {
 
     const row = db
       .prepare(
-        `SELECT model_id, started_at, duration_ms, time_to_first_token_ms, output_tokens
+        `SELECT model_id, started_at, duration_ms, time_to_first_token_ms, output_tokens, reasoning_tokens
            FROM model_usage
           WHERE status = 'completed'
-            AND output_tokens > 0
+            AND output_tokens > COALESCE(reasoning_tokens, 0)
             AND duration_ms > time_to_first_token_ms
           ORDER BY started_at DESC
           LIMIT 1`
@@ -77,17 +77,20 @@ function readLatestSpeed() {
       .get();
     if (!row) return null;
 
-    const generationMs = row.duration_ms - row.time_to_first_token_ms;
-    const tps = (row.output_tokens * 1000) / generationMs;
+    const visibleOutput = Math.max(0, row.output_tokens - (row.reasoning_tokens || 0));
+    const generationMs = Math.max(row.duration_ms - row.time_to_first_token_ms, 1000);
+    const tps = (visibleOutput * 1000) / generationMs;
 
     const avg = db
       .prepare(
-        `SELECT SUM(output_tokens) * 1000.0 / SUM(duration_ms - time_to_first_token_ms) AS tps
+        `SELECT SUM(output_tokens - COALESCE(reasoning_tokens, 0)) * 1000.0 /
+                SUM(CASE WHEN duration_ms - time_to_first_token_ms < 1000
+                         THEN 1000 ELSE duration_ms - time_to_first_token_ms END) AS tps
            FROM model_usage
           WHERE model_id = ?
             AND status = 'completed'
             AND started_at > ?
-            AND output_tokens > 0
+            AND output_tokens > COALESCE(reasoning_tokens, 0)
             AND duration_ms > time_to_first_token_ms`
       )
       .get(row.model_id, Date.now() - DAY_MS);
